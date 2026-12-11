@@ -48,3 +48,44 @@ it('still returns a tiny phone flick to the same item',()=>{const t=setup({thres
 it('disabling gestures ignores a new pointer',()=>{const t=setup({enabled:false});t.event('pointerMove',300,30);t.event('pointerUp',300,20);expect(t.change).not.toHaveBeenCalled();expect(t.drag).not.toHaveBeenCalled();});
 it('handing a stationary hold to content never uses its release as a swipe',()=>{const config={enabled:true},t=setup(config);config.enabled=false;t.rerender();t.event('pointerUp',350,20);expect(t.change).not.toHaveBeenCalled();});
 it('disabling an active drag cancels at the anchor exactly once',()=>{const config={enabled:true},t=setup(config);t.event('pointerMove',550,30);config.enabled=false;t.rerender();t.event('pointerUp',350,20);expect(t.change.mock.calls).toEqual([[1]]);});
+
+it('waits through sideways thumb drift before recognizing a vertical swipe',()=>{
+ const t=setup();
+ t.event('pointerMove',596,30,1,114);
+ expect(t.drag).not.toHaveBeenCalled();
+ t.event('pointerMove',570,30,1,118);
+ t.event('pointerMove',350,150,1,130);
+ expect(t.change).not.toHaveBeenCalled();
+ t.event('pointerUp',350,20,1,130);
+ expect(t.change.mock.calls).toEqual([[2]]);
+});
+it('accepts diagonal intent without requiring a perfectly vertical start',()=>{
+ const t=setup();
+ t.event('pointerMove',580,30,1,124);
+ expect(t.drag).toHaveBeenCalled();
+ t.event('pointerMove',350,150,1,170);
+ t.event('pointerUp',350,20,1,170);
+ expect(t.change.mock.calls).toEqual([[2]]);
+});
+it('can resolve pending sideways drift from the final release coordinate',()=>{
+ const t=setup();
+ t.event('pointerMove',598,30,1,112);
+ t.event('pointerUp',350,200,1,130);
+ expect(t.change.mock.calls).toEqual([[2]]);
+});
+it('does not page for a mostly perpendicular diagonal gesture',()=>{
+ const t=setup();
+ t.event('pointerMove',580,30,1,200);
+ t.event('pointerUp',575,20,1,220);
+ expect(t.drag).not.toHaveBeenCalled();
+ expect(t.change).not.toHaveBeenCalled();
+});
+it('does not activate a control after a sideways drag that never pages',()=>{
+ const t=setup({dragFromControls:true});
+ t.event('pointerMove',598,30,1,120);
+ t.event('pointerUp',598,20,1,120);
+ const click=new MouseEvent('click',{bubbles:true,cancelable:true,detail:1});
+ act(()=>t.view.getByText('Control').dispatchEvent(click));
+ expect(click.defaultPrevented).toBe(true);
+ expect(t.change).not.toHaveBeenCalled();
+});

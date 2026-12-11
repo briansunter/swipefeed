@@ -44,7 +44,7 @@ export function useGestures(params: UseGesturesParams) {
   const [isDragging, setIsDragging] = useState(false);
   const state = useRef<{
     pointer: number; start: number; cross: number; delta: number;
-    index: number; started: boolean; rejected: boolean; samples: Sample[];
+    index: number; started: boolean; moved: boolean; samples: Sample[];
   } | null>(null);
   const coord = (evt: InputPoint, primary: boolean) =>
     (latest.current.orientation === "vertical") === primary ? evt.clientY : evt.clientX;
@@ -59,8 +59,8 @@ export function useGestures(params: UseGesturesParams) {
   const finish = useCallback((cancelled: boolean, now=performance.now()) => {
     const s = state.current, p = latest.current;
     if (!s) return;
+    if (s.moved) suppressClickUntil.current = performance.now() + 500;
     if (!s.started) { reset(); return; }
-    suppressClickUntil.current = performance.now() + 500;
     const last=s.samples.at(-1)!;
     const cutoff=now-100;
     let first=s.samples[0];
@@ -84,7 +84,7 @@ export function useGestures(params: UseGesturesParams) {
       && Math.abs(velocity) >= p.flickVelocity && Math.sign(velocity) === Math.sign(s.delta);
     const forward = p.orientation === "horizontal" && p.direction === "rtl" ? s.delta > 0 : s.delta < 0;
     let next = s.index;
-    if (!cancelled && !s.rejected && (distance >= threshold || flick)) next += forward ? 1 : -1;
+    if (!cancelled && (distance >= threshold || flick)) next += forward ? 1 : -1;
     next = p.loop ? (next + p.maxIndex + 1) % (p.maxIndex + 1) : clamp(next, 0, p.maxIndex);
     reset();
     p.setAnimating(true);
@@ -106,18 +106,21 @@ export function useGestures(params: UseGesturesParams) {
     if ((evt.target as Element).closest?.(ignored)) return;
     suppressClickUntil.current = 0;
     state.current = {pointer:evt.pointerId,start:coord(evt,true),cross:coord(evt,false),delta:0,
-      index:p.getIndex(),started:false,rejected:false,samples:[{position:coord(evt,true),time:inputTime(evt)}]};
+      index:p.getIndex(),started:false,moved:false,samples:[{position:coord(evt,true),time:inputTime(evt)}]};
   }, []);
 
   const updateDrag = useCallback((evt: React.PointerEvent, final=false) => {
     const s = state.current, p = latest.current;
-    if (!s || evt.pointerId !== s.pointer || s.rejected) return;
+    if (!s || evt.pointerId !== s.pointer) return;
     if(p.enabled===false){finish(true);return;}
     const position = coord(evt,true), delta = position - s.start;
+    const cross = Math.abs(coord(evt,false)-s.cross);
+    if (Math.hypot(delta,cross) >= 8) s.moved=true;
     if (!s.started) {
-      const cross = Math.abs(coord(evt,false)-s.cross);
-      if (Math.max(Math.abs(delta),cross) < 8) return;
-      if (p.lockAxis && cross > Math.abs(delta)) { s.rejected=true; return; }
+      // Stay pending through sideways thumb drift instead of rejecting the
+      // entire pointer. Once intent is clear, keep this axis until release.
+      // A modest diagonal tolerance avoids requiring a perfectly straight swipe.
+      if (Math.abs(delta) < 8 || (p.lockAxis && Math.abs(delta) < cross * 0.75)) return;
       s.started=true;
       if(!final){try {evt.currentTarget.setPointerCapture?.(evt.pointerId);} catch {}}
       setIsDragging(true);
